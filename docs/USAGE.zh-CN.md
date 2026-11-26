@@ -8,7 +8,7 @@
 
 v0.2.1 新功能目前通过源码安装使用，npm 待发布。打包 CI 会安装官方 DSH `0.1.5-rc.3` 和 `0.2.1-rc.5` 运行时，并用测试专用 shell 工具执行真实进程；不覆盖桌面界面或模型供应商。包的 peer 范围明确列入 RC5，避免 npm 排除宽泛范围里的其他预发布版本。
 
-需要 DSH `>=0.1.5-rc.1 <0.3.0`、Node.js `>=22.19` 和 git。在 git 项目里打开 DSH 会话，清单放在 git 根目录。
+源码包声明的兼容范围是 DSH `>=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5`、Node.js `>=22.19`。DSH `0.2.2-rc.5` 采用了不同的 shell 工具调用接口。在 git 项目里打开 DSH 会话，清单放在 git 根目录。
 
 ```bash
 dsh plugin --profile web add dsh-done-check
@@ -24,7 +24,9 @@ dsh plugin --profile <your-profile> add /absolute/path/to/dsh-done-check
 
 ## 初始化与输出语言
 
-在项目的 DSH 对话里输入 `/done-check init` 创建草稿。初始化会识别 `package.json` 中真实存在的 `test`、`typecheck`、`lint` 脚本，并添加人工验收项；没有适用脚本时，只生成人工项。确认前请按实际任务改写名称、人工操作步骤和预期结果。项目脚本是基础检查，不会被当成具体功能已验收。
+在项目的 DSH 对话里输入 `/done-check init` 创建草稿。初始化从 `package.json` 里为每类选一个已声明的脚本，按优先顺序查找测试（`test`、`test:ci`、`test:unit`）、类型检查（`typecheck`、`type-check`、`check:types`）和 lint（`lint:check`、`lint`）。草稿还会添加一个人工验收项，请按任务补上操作步骤和预期结果。
+
+命令优先使用 `packageManager` 指定的包管理器，其次从根目录的 npm、pnpm、Yarn 或 Bun 锁文件识别。两者都缺省时使用 npm。没有声明且锁文件相互冲突，或声明了暂不支持的管理器时，只生成人工项，并在草稿里提示补充命令。
 
 初始化不会运行命令、确认检查或覆盖已有文件。默认输出中文，`/done-check lang en` 或 `/done-check lang zh` 只切换当前会话的语言，重建会话后恢复默认值；管理员也可通过插件的 `language` 选项设置默认语言。预览、状态、结果、详情和帮助支持英文；任务名称、人工说明、测试输出与原始诊断保持原文。
 
@@ -65,7 +67,9 @@ checks:
 2. `/done-check 确认` 确认刚预览过的那份清单。如果清单变了，需要重新预览。
 3. `/done-check` 执行已确认、尚未运行或结果已过期的自动项，然后给出结论。
 
-失败时，用 `/done-check 详情 [序号]` 查看报告，修复问题后再检查。未变更的失败结果不会被裸命令自动重跑；`/done-check 重新检查` 可以强制重跑全部已确认的自动项。
+第 2 项失败时，用 `/done-check 详情 2` 查看报告，修复后输入 `/done-check run #2` 重验。多个自动项可以一起指定，例如 `/done-check run #2 export-tests`。插件会先验证整组选择，再开始执行。`run` 优先匹配同名的纯数字 ID，`#2` 始终指清单第 2 项。省略选择会重跑全部已确认的自动项。
+
+`/done-check 历史 2` 按记录顺序从新到旧列出最多 20 条运行或人工结论，并标明取消、运行期间有改动以及属于旧定义的记录。当前文件对应的结论请看 `/done-check 状态`。被拒绝的命令没有运行记录，原因显示在状态和详情里。
 
 人工项按 `how` 操作，再用 `/done-check ok [序号]` 或 `/done-check no [序号] [备注]` 记录结论。只有一个人工项在等待时，可省略序号。序号是清单里的排列位置，内部 ID 也可以使用。
 
@@ -88,7 +92,8 @@ checks:
 - `/done-check 详情 [序号]`（`details`）：命令、退出码、执行时间、输出末尾、变化的文件。
 - `/done-check 全部`（`all`）：所有项目，含已通过项。
 - `/done-check 技术详情 [序号]`（`tech`）：执行器、沙箱、完整指纹、定义哈希与日志路径。
-- `/done-check 重新检查`（`run`）：强制重跑全部已确认的自动项。
+- `/done-check 重新检查 [序号或 ID ...]`（`run`）重跑指定自动项，省略选择时重跑全部。
+- `/done-check 历史 <序号或 ID>`（`history`）只读查看这一项最近的验收记录。
 - `/done-check 帮助`（`help`）：命令帮助。
 
 v0.2.0 中，`show`、`pass`、`fail` 旧别名再保留一个版本。

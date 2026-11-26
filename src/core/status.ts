@@ -173,7 +173,7 @@ export function deriveStatus(input: CheckInput): CheckStatus {
   const base = { checkId: check.id, lastOutcome: null, changes: null, reason: null, lastAttemptCancelled: input.lastAttemptCancelled }
   const hash = definitionHash(check)
   if (active && now.getTime() < Date.parse(active.deadline)) return { ...base, state: 'running' }
-  const confirmedHash = confirmation?.definitions[check.id]
+  const confirmedHash = confirmation && Object.hasOwn(confirmation.definitions, check.id) ? confirmation.definitions[check.id] : undefined
   if (confirmedHash === undefined) return { ...base, state: 'unconfirmed' }
   if (confirmedHash !== hash) return { ...base, state: 'definition_changed' }
   if (!result) return { ...base, state: check.manual ? 'awaiting_manual' : 'not_run' }
@@ -244,9 +244,9 @@ export function deriveReport(input: ReportInput): Report {
     deriveStatus({
       check,
       confirmation,
-      result: input.results[check.id],
+      result: Object.hasOwn(input.results, check.id) ? input.results[check.id] : undefined,
       current: snapshotIsError(snapshot) ? snapshot : fingerprintFor(snapshot, check.watch),
-      active: input.active[check.id],
+      active: Object.hasOwn(input.active, check.id) ? input.active[check.id] : undefined,
       lastAttemptCancelled: input.cancelled.has(check.id),
       now: input.now,
     }))
@@ -260,7 +260,7 @@ export function deriveReport(input: ReportInput): Report {
     const confirmedIds = new Set(confirmation.checkIds)
     added = [...ids].filter((id) => !confirmedIds.has(id)).sort()
     removed = [...confirmedIds].filter((id) => !ids.has(id)).sort().map((checkId) => {
-      const r = input.results[checkId]
+      const r = Object.hasOwn(input.results, checkId) ? input.results[checkId] : undefined
       return { checkId, lastOutcome: r && !('corrupt' in r) ? r.outcome : null }
     })
     taskChanged = confirmation.task !== checklist.task

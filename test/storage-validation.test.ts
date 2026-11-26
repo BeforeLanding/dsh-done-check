@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, it } from 'node:test'
-import { confirm, report } from '../src/service.ts'
+import { confirm, report, view } from '../src/service.ts'
+import { renderEnglish } from '../src/plugin/english.ts'
+import { needsConfirmation, renderSummary } from '../src/plugin/present.ts'
 import { cleanupAll, status } from './helpers.ts'
 import { passedRepo } from './fixtures.ts'
 
@@ -36,7 +38,11 @@ it('treats valid JSON with invalid state fields as unreadable and refuses to ove
   for (const change of [{ latest: null }, { history: [] }, { active: null }, { confirmation: {} }, { cancelled: { check: '../escape' } }]) {
     const text = JSON.stringify({ ...original, ...change })
     writeFileSync(path, text)
-    assert.ok((await report(repo.env)).checks.every((c) => c.state === 'unknown'))
+    const v = await view(repo.env)
+    assert.ok(v.report.checks.every((c) => c.state === 'unknown'))
+    assert.equal(needsConfirmation(v), false)
+    assert.match(renderEnglish(v), /Evidence index is unreadable/)
+    assert.match(renderSummary(v), /验收记录无法读取，当前结果未知/)
     await assert.rejects(confirm(repo.env), /拒绝写入/)
     assert.equal(readFileSync(path, 'utf8'), text)
   }

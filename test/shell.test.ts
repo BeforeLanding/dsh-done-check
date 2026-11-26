@@ -37,6 +37,13 @@ describe('toolExec', () => {
     await assert.rejects(toolExec(tools, origin, 'linux')(req), (e) => e instanceof NotExecutedError && /没有可用的 pwsh 或 bash/.test(e.message))
   })
 
+  it('records a side-loaded batch-only runtime as not executed without dispatching any shell', async () => {
+    const legacy = registry({ bash: () => ({ isError: false, value: fg(0) }) })
+    const batchOnly = { ...legacy, setExecutor() {} }
+    await assert.rejects(toolExec(batchOnly, origin, 'linux')(req), (e) => e instanceof NotExecutedError && /0\.2\.1-rc\.5/.test(e.message))
+    assert.deepEqual(legacy.calls, [])
+  })
+
   it('a policy denial is "not executed", not a failure, and does not try another shell', async () => {
     const tools = registry({ bash: () => ({ isError: true, error: { message: 'denied by policy', info: { name: 'X', code: 'POLICY_DENIED' } } }), pwsh: () => ({ isError: false, value: fg(0) }) })
     await assert.rejects(toolExec(tools, origin, 'linux')(req), (e) => e instanceof NotExecutedError && /denied by policy/.test(e.message))

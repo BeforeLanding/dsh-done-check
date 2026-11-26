@@ -41,6 +41,7 @@ export interface ServiceEnv {
 }
 
 export class DoneCheckError extends Error {}
+export class MissingChecklistError extends DoneCheckError {}
 
 /**
  * Thrown by an `exec` when the command never ran — denied by a permission
@@ -62,7 +63,7 @@ export async function loadChecklist(root: string): Promise<Checklist> {
   try {
     text = await readFile(join(root, CHECKLIST_FILE), 'utf8')
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new DoneCheckError(`项目根目录没有 ${CHECKLIST_FILE}`)
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new MissingChecklistError(`项目根目录没有 ${CHECKLIST_FILE}。输入 /done-check init 创建草稿。`)
     throw err
   }
   const parsed = parseChecklist(text)
@@ -73,8 +74,11 @@ export async function loadChecklist(root: string): Promise<Checklist> {
 const nowOf = (env: ServiceEnv) => (env.now ?? (() => new Date()))()
 const snapshotOf = (env: ServiceEnv, checks: readonly CheckDefinition[]) => snapshotWorkspace(env.root, env.listFiles ?? gitListFiles, checks.map((c) => c.watch))
 
-function coverageErrors(checks: readonly CheckDefinition[], snapshot: WorkspaceSnapshot): string[] {
-  return checks.flatMap((c) => {
+export async function coverageErrors(root: string, checks: readonly CheckDefinition[], listFiles: ListFiles = gitListFiles): Promise<string[]> {
+  const scoped = checks.filter((c) => c.watch.length > 0)
+  if (!scoped.length) return []
+  const snapshot = await snapshotWorkspace(root, listFiles, scoped.map((c) => c.watch))
+  return scoped.flatMap((c) => {
     const err = watchCoverageError(c.watch, fingerprintFor(snapshot, c.watch))
     return err ? [`${c.id}: ${err}`] : []
   })
@@ -93,7 +97,7 @@ export async function confirm(env: ServiceEnv, expectedPreview?: string): Promis
   if (expectedPreview !== undefined && previewDigest(checklist) !== expectedPreview) {
     throw new PreviewMismatchError('清单在你预览之后又变了')
   }
-  const errors = coverageErrors(checklist.checks, await snapshotOf(env, checklist.checks))
+  const errors = await coverageErrors(env.root, checklist.checks, env.listFiles)
   if (errors.length) throw new DoneCheckError(`无法确认：\n- ${errors.join('\n- ')}`)
   const confirmation: ChecklistConfirmation = {
     task: checklist.task,
@@ -120,6 +124,8 @@ export interface View {
   readonly notExecuted: Readonly<Record<string, Pick<NotExecutedAttempt, 'kind' | 'detail'>>>
   /** Names recorded at confirmation, so a deleted check can be shown by name. Empty for older confirmations. */
   readonly confirmedNames: Readonly<Record<string, string>>
+  /** Failure reading the evidence index. Another checklist confirmation cannot repair it. */
+  readonly evidenceError?: string
 }
 
 export async function view(env: ServiceEnv): Promise<View> {
@@ -131,18 +137,19 @@ export async function view(env: ServiceEnv): Promise<View> {
       checkId: c.id, state: 'unknown' as const, lastOutcome: null, changes: null, reason, lastAttemptCancelled: false,
     }))
     return {
-      checklist, results: {}, notExecuted: {}, confirmedNames: {},
+      checklist, results: {}, notExecuted: {}, confirmedNames: {}, evidenceError: loaded.reason,
       report: { structure: 'unconfirmed', taskChanged: false, added: [], removed: [], checks, summary: `${checks.length} 项验收全部${STATE_LABELS.unknown}：${reason}` },
     }
   }
   const state = loaded.state
-  let snapshot: WorkspaceSnapshot | { error: string }
+  const results = await env.store.loadResults(env.root, state)
+  const recorded = checklist.checks.filter((c) => Object.hasOwn(results, c.id))
+  let snapshot: WorkspaceSnapshot | { error: string } = new Map()
   try {
-    snapshot = await snapshotOf(env, checklist.checks)
+    if (recorded.length) snapshot = await snapshotOf(env, recorded)
   } catch (err) {
     snapshot = { error: (err as Error).message }
   }
-  const results = await env.store.loadResults(env.root, state)
   const rep = deriveReport({
     checklist,
     confirmation: state.confirmation ?? undefined,
@@ -166,7 +173,7 @@ export async function view(env: ServiceEnv): Promise<View> {
  * only goes through when this still matches the last preview.
  */
 export function previewDigest(checklist: Checklist): string {
-  return sha256(canonicalJson({ structure: structureHash(checklist), definitions: checklist.checks.map((c) => [c.id, definitionHash(c)]).sort() }))
+  return sha256(canonicalJson({ structure: structureHash(checklist), definitions: checklist.checks.map((c) => [c.id, definitionHash(c)]) }))
 }
 
 export type SkipKind =
@@ -223,28 +230,25 @@ export async function runChecks(env: ServiceEnv, exec: Exec, opts: { ids?: reado
       skipped.push({ checkId: check.id, kind: 'cancelled', reason: '已取消' })
       continue
     }
-    const loaded = await env.store.load(env.root)
-    if (!loaded.ok) throw new DoneCheckError(`证据状态无法读取：${loaded.reason}`)
     const before = await snapshotOf(env, [check])
-    const blocked = preflight(check, await loadChecklist(env.root), loaded.state.confirmation, before)
-    if (blocked) {
-      skipped.push({ checkId: check.id, kind: 'blocked', reason: blocked })
-      continue
-    }
-
-    const runId = newRunId(nowOf(env))
     const startedAt = nowOf(env)
+    const runId = newRunId(startedAt)
     const deadline = new Date(startedAt.getTime() + check.timeout * 1000 + 60_000).toISOString()
-    const claimed = await env.store.update(env.root, (s) => {
-      const active = s.active[check.id]
-      if (active && startedAt.getTime() < Date.parse(active.deadline)) return { state: s, value: false }
-      return { state: { ...s, active: { ...s.active, [check.id]: { runId, checkId: check.id, startedAt: startedAt.toISOString(), deadline } } }, value: true }
+    const rejected = await env.store.update<RunSkip | null>(env.root, async (s) => {
+      const blocked = preflight(check, await loadChecklist(env.root), s.confirmation, before)
+      if (blocked) return { state: s, value: { checkId: check.id, kind: 'blocked', reason: blocked } }
+      const active = Object.hasOwn(s.active, check.id) ? s.active[check.id] : undefined
+      if (active && startedAt.getTime() < Date.parse(active.deadline)) {
+        return { state: s, value: { checkId: check.id, kind: 'busy', reason: '该项正在另一处执行' } }
+      }
+      return { state: { ...s, active: { ...s.active, [check.id]: { runId, checkId: check.id, startedAt: startedAt.toISOString(), deadline } } }, value: null }
     })
-    if (!claimed) {
-      skipped.push({ checkId: check.id, kind: 'busy', reason: '该项正在另一处执行' })
+    if (rejected) {
+      skipped.push(rejected)
       continue
     }
 
+    const superseded: RunSkip = { checkId: check.id, kind: 'blocked', reason: '另一项验收已接管此检查，本次结果已忽略' }
     try {
       const hash = definitionHash(check)
       const fpBefore = fingerprintFor(before, check.watch)
@@ -254,11 +258,8 @@ export async function runChecks(env: ServiceEnv, exec: Exec, opts: { ids?: reado
       } catch (err) {
         if (err instanceof NotExecutedError) {
           const attempt: NotExecutedAttempt = { kind: err.kind, detail: err.detail, definitionHash: hash, at: nowOf(env).toISOString() }
-          await env.store.update(env.root, (s) => {
-            const { [check.id]: _gone, ...active } = s.active
-            return { state: { ...s, active, notExecuted: { ...s.notExecuted, [check.id]: attempt } }, value: undefined }
-          })
-          skipped.push({ checkId: check.id, kind: 'not_executed', reason: `未执行：${err.message}`, notExecuted: { kind: err.kind, detail: err.detail } })
+          const recorded = await env.store.releaseClaim(env.root, check.id, runId, attempt)
+          skipped.push(recorded ? { checkId: check.id, kind: 'not_executed', reason: `未执行：${err.message}`, notExecuted: { kind: err.kind, detail: err.detail } } : superseded)
           continue
         }
         out = { exitCode: null, signal: null, timedOut: false, aborted: opts.signal.aborted, infraError: (err as Error).message, stdout: '', stderr: '', shell: null }
@@ -269,9 +270,8 @@ export async function runChecks(env: ServiceEnv, exec: Exec, opts: { ids?: reado
 
       if (outcome === 'cancelled') {
         const rec = { kind: 'cancelled' as const, runId, checkId: check.id, definitionHash: hash, fingerprint: fpBefore, startedAt: startedAt.toISOString(), finishedAt: finishedAt.toISOString(), durationMs }
-        await env.store.writeRun(env.root, rec)
-        await env.store.update(env.root, (s) => ({ state: recordRun(s, rec), value: undefined }))
-        cancelled.push(check.id)
+        if (await env.store.completeClaim(env.root, rec)) cancelled.push(check.id)
+        else skipped.push(superseded)
         continue
       }
 
@@ -279,24 +279,19 @@ export async function runChecks(env: ServiceEnv, exec: Exec, opts: { ids?: reado
       const defAfter = await loadChecklist(env.root)
         .then((l) => l.checks.find((c) => c.id === check.id))
         .then((c) => (c ? definitionHash(c) : null), () => null)
-      const log = await env.store.writeLog(env.root, runId, `$ ${check.run}\n--- stdout ---\n${out.stdout}\n--- stderr ---\n${out.stderr}\n`)
       const record: AutoRun = {
         kind: 'auto', runId, checkId: check.id, command: check.run ?? '', definitionHash: hash, fingerprint: fpBefore,
         startedAt: startedAt.toISOString(), finishedAt: finishedAt.toISOString(), durationMs,
         outcome, exitCode: out.exitCode, signal: out.signal, timedOut: out.timedOut, errorMessage: out.infraError,
-        shell: out.shell, stdoutTail: tail(out.stdout), stderrTail: tail(out.stderr), log,
+        shell: out.shell, stdoutTail: tail(out.stdout), stderrTail: tail(out.stderr), log: null,
         unstable: assessStability(fpBefore, fpAfter, hash, defAfter),
         ...(outcome !== 'passed' ? { failureExcerpt: failureExcerpt(out.stdout, out.stderr) } : {}),
       }
-      await env.store.writeRun(env.root, record)
-      await env.store.update(env.root, (s) => ({ state: recordRun(s, record), value: undefined }))
-      ran.push(record)
+      const completed = await env.store.completeClaim(env.root, record, `$ ${check.run}\n--- stdout ---\n${out.stdout}\n--- stderr ---\n${out.stderr}\n`)
+      if (completed) ran.push(completed)
+      else skipped.push(superseded)
     } catch (err) {
-      // Never leave a phantom "running" claim behind an infrastructure failure.
-      await env.store.update(env.root, (s) => {
-        const { [check.id]: _gone, ...active } = s.active
-        return { state: { ...s, active }, value: undefined }
-      })
+      await env.store.releaseClaim(env.root, check.id, runId)
       throw err
     }
   }
@@ -309,17 +304,16 @@ export async function decide(env: ServiceEnv, checkId: string, outcome: 'passed'
   const check = checklist.checks.find((c) => c.id === checkId)
   if (!check) throw new DoneCheckError(`清单中没有检查 ${checkId}`)
   if (!check.manual) throw new DoneCheckError(`${checkId} 是自动检查，请用 /done-check ok 或 /done-check no 记录结论`)
-  const loaded = await env.store.load(env.root)
-  if (!loaded.ok) throw new DoneCheckError(`证据状态无法读取：${loaded.reason}`)
   const snapshot = await snapshotOf(env, [check])
-  const blocked = preflight(check, checklist, loaded.state.confirmation, snapshot)
-  if (blocked) throw new DoneCheckError(`${checkId}: ${blocked}`)
   const now = nowOf(env)
   const record: ManualDecision = {
     kind: 'manual', runId: newRunId(now), checkId, definitionHash: definitionHash(check),
     fingerprint: fingerprintFor(snapshot, check.watch), startedAt: now.toISOString(), outcome, note,
   }
-  await env.store.writeRun(env.root, record)
-  await env.store.update(env.root, (s) => ({ state: recordRun(s, record), value: undefined }))
-  return record
+  return env.store.update(env.root, async (state) => {
+    const blocked = preflight(check, await loadChecklist(env.root), state.confirmation, snapshot)
+    if (blocked) throw new DoneCheckError(`${checkId}: ${blocked}`)
+    await env.store.writeRun(env.root, record)
+    return { state: recordRun(state, record), value: record }
+  })
 }

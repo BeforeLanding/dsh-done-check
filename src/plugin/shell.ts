@@ -12,6 +12,8 @@ import { NotExecutedError } from '../service.ts'
 
 /** The slice of `ctx.tools` this adapter needs (structural, so tests can fake it). */
 export interface ToolsLike {
+  /** DSH 0.2.2 introduced executor-selected batches in place of nested dispatch. */
+  readonly setExecutor?: unknown
   execute(input: {
     readonly callId: never
     readonly rootCallId?: never
@@ -61,6 +63,9 @@ function isForeground(v: unknown): v is ForegroundValue {
 export function toolExec(tools: ToolsLike, origin: DispatchOrigin, platform: NodeJS.Platform = process.platform): Exec {
   let n = 0
   return async (req): Promise<ExecOutcome> => {
+    if (typeof tools.setExecutor === 'function') {
+      throw new NotExecutedError('当前 DSH 的批量执行接口不支持保留嵌套检查的调用上下文。请使用 DSH 0.2.1-rc.5。 / This DSH batch API cannot preserve nested check context. Use DSH 0.2.1-rc.5.')
+    }
     // Tools are registered per agent scope in real compositions, so visibility
     // is only known by dispatching as that agent: an UNKNOWN_TOOL answer means
     // "not available to this agent", and the next shell is tried.

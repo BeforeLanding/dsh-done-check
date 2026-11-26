@@ -3,6 +3,7 @@
   "version": "0.2.1",
   "description": "Executable acceptance checklists for DeepSeek Harness coding tasks: every \"done\" has a recorded check result, and results go stale when the code changes.",
   "type": "module",
+  "icon": "./docs/images/logo.svg",
   "license": "MIT",
   "author": "BeforeLanding",
   "repository": {
@@ -31,12 +32,17 @@
       "types": "./lib/plugin/index.d.ts",
       "default": "./lib/plugin/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./plugin/locale/*.json": "./locale/*.json",
+    "./plugin/icon": "./docs/images/logo.svg"
   },
   "files": [
     "lib",
     "!lib/**/*.tsbuildinfo",
     "cordis.patch.yml",
+    "docs/images/logo.svg",
+    "locale/*.json",
     "README.md",
     "README.zh-CN.md",
     "CHANGELOG.md",
@@ -44,7 +50,7 @@
   ],
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.1.5-rc.1 <0.3.0 || 0.2.1-rc.5"
+    "dsh": ">=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5"
   },
   "dsh": {
     "bundle": {
@@ -65,9 +71,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.0",
-    "@deepseek-ai/dsh-commands": ">=0.1.5-rc.1 <0.3.0 || 0.2.1-rc.5",
-    "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.1 <0.3.0 || 0.2.1-rc.5",
-    "@deepseek-ai/dsh-tools": ">=0.1.5-rc.1 <0.3.0 || 0.2.1-rc.5"
+    "@deepseek-ai/dsh-commands": ">=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5",
+    "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5",
+    "@deepseek-ai/dsh-tools": ">=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.2",

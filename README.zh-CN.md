@@ -19,13 +19,13 @@
 
 ## 安装
 
-需要 **DSH `>=0.1.5-rc.1 <0.3.0`**、**Node.js `>=22.19`** 和 **git 项目**。
+需要 **Node.js `>=22.19`** 和 **git 项目**。已验证的 DSH 运行时包括 `0.1.5-rc.3` 和 `0.2.1-rc.5`。`0.2.2-rc.5` 更改了插件调用 shell 工具的接口，超出当前支持范围。
 
 ```bash
 dsh plugin --profile web add dsh-done-check
 ```
 
-**初始化和英文输出是 v0.2.1 源码中的新功能；npm 尚未发布该版本，当前请按[源码安装](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#安装)体验。**
+**npm 当前发布的是 0.2.0。** 要使用初始化、英文输出、按序号重跑和历史记录，请构建并安装 v0.2.1 源码。[源码安装说明](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#安装)
 
 使用其他由 CLI 管理的 profile 时，把 `web` 换成对应名称。安装后按宿主提示重新加载或重启。参见[源码安装](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#安装)。
 
@@ -75,7 +75,7 @@ dsh plugin --profile web add dsh-done-check
 
 第一条展示清单和命令，不执行任何东西。“确认”记录你接受刚预览的这份内容；再输入 `/done-check` 才执行自动检查。
 
-**3. 根据结果处理。** 失败时查看测试原文，让 Agent 修复问题，再运行 `/done-check`。人工项按说明自行验证，用 `/done-check ok [序号]` 或 `/done-check no [序号] [备注]` 记录结论；只有一项待人工确认时，可以省略序号。
+**3. 根据结果处理。** 假如第 2 项失败，用 `/done-check 详情 2` 看测试原文。修复后输入 `/done-check run #2` 只重跑这一项，再用 `/done-check 历史 2` 对照修复前后的记录。人工项按说明自行验证，用 `/done-check ok [序号]` 或 `/done-check no [序号] [备注]` 记录结论。只有一项待人工确认时可省略序号。
 
 默认输出中文；可用 `/done-check lang en` 或 `/done-check lang zh` 切换当前会话的输出语言。命令同时接受中英文别名，例如 `确认` / `confirm`、`详情` / `details`；测试报告、任务名称和你的说明保持原文。
 
@@ -111,7 +111,8 @@ node examples/csv-export/demo.mjs setup
 
 - `/done-check 状态`：只读当前状态，不运行检查。
 - `/done-check 详情 [序号]`：查看命令、输出和变化的文件。
-- `/done-check 重新检查`：强制重跑全部已确认的自动项，包括内容未变的失败项。
+- `/done-check 重新检查 #2 #4` 只重跑这两个自动项。省略序号即可重跑全部已确认的自动项。
+- `/done-check 历史 2` 从新到旧查看第 2 项最近的验收记录，最多 20 条。
 - [全部命令和 Agent 工具](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#命令参考) · [清单格式](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#编写清单) · [English guide](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md)
 
 确认清单不会绕过 DSH 命令权限。检查经由已注册的 shell 工具运行，本地执行器不提供隔离。插件防的是随手修改检查和结论，不防拥有不受限 shell 的 Agent。参见[信任模型](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md#信任与边界)。

@@ -14,7 +14,7 @@
  */
 import type { CheckDefinition } from '../core/checklist.ts'
 import { meaningful } from '../core/excerpt.ts'
-import { definitionHash } from '../core/checklist.ts'
+import { DEFAULT_TIMEOUT_SEC, checkIndex, definitionHash } from '../core/checklist.ts'
 import type { AutoRun, CheckStatus, CompletedRun, CorruptRecord, NotExecutedAttempt } from '../core/status.ts'
 import type { RunSummary, View } from '../service.ts'
 
@@ -77,12 +77,13 @@ export function notRunReasons(run: RunSummary): Map<string, NotRunInfo> {
 }
 
 export function itemsOf(view: View, notRun: NotRunReasons = new Map()): Item[] {
+  const statuses = new Map(view.report.checks.map((s) => [s.checkId, s]))
   return view.checklist.checks.map((check, i) => {
-    const status = view.report.checks.find((s) => s.checkId === check.id)!
-    const retriable = status.state === 'not_run' || status.state === 'stale' || status.state === 'unstable' || status.state === 'error'
-    const attempt = notRun.get(check.id) ?? view.notExecuted[check.id] ?? null
+    const status = statuses.get(check.id)!
+    const retriable = ['not_run', 'stale', 'unstable', 'error', 'passed', 'failed'].includes(status.state)
+    const attempt = notRun.get(check.id) ?? (Object.hasOwn(view.notExecuted, check.id) ? view.notExecuted[check.id] : null)
     const info = attempt && retriable ? attempt : null
-    const latest = view.results[check.id]
+    const latest = Object.hasOwn(view.results, check.id) ? view.results[check.id] : undefined
     const oldRun = !!latest && !('corrupt' in latest) && latest.definitionHash !== definitionHash(check)
     return {
       n: i + 1, check, status, record: oldRun ? undefined : latest, oldRun,
@@ -126,15 +127,12 @@ export function confirmedHeadline(view: View): string {
 }
 
 export function needsConfirmation(view: View): boolean {
-  return view.report.structure !== 'confirmed' || view.report.checks.some((s) => s.state === 'definition_changed' || s.state === 'unconfirmed')
+  return view.evidenceError === undefined && (view.report.structure !== 'confirmed' || view.report.checks.some((s) => s.state === 'definition_changed' || s.state === 'unconfirmed'))
 }
 
 /** Auto checks the smart `/done-check` runs on its own: never checked, or code moved on since. */
 export function dueAutoChecks(view: View): string[] {
-  return view.report.checks
-    .filter((s) => ['not_run', 'stale', 'unstable'].includes(s.state))
-    .map((s) => s.checkId)
-    .filter((id) => view.checklist.checks.find((c) => c.id === id)?.manual === false)
+  return itemsOf(view).filter((i) => !i.check.manual && ['cannot_run', 'not_checked', 'stale', 'unstable'].includes(i.shown)).map((i) => i.check.id)
 }
 
 export function verdictOf(view: View, notRun: NotRunReasons = new Map()): Verdict {
@@ -143,6 +141,7 @@ export function verdictOf(view: View, notRun: NotRunReasons = new Map()): Verdic
   const total = items.length
   const rep = view.report
 
+  if (view.evidenceError !== undefined) return { tier: 'cannot_run', headline: '❓ 验收记录无法读取，当前结果未知', nextStep: '请查看下方诊断，修复证据文件后输入 /done-check 状态。' }
   if (needsConfirmation(view)) {
     if (rep.structure === 'unconfirmed') return { tier: 'confirm', headline: `${task}的验收清单等你确认（${total} 项）`, nextStep: '确认无误后输入 /done-check 确认' }
     if (rep.structure === 'changed') return { tier: 'confirm', headline: `${task}的验收清单有改动，等你重新确认（${total} 项）`, nextStep: '确认无误后输入 /done-check 确认' }
@@ -152,7 +151,10 @@ export function verdictOf(view: View, notRun: NotRunReasons = new Map()): Verdic
 
   const failed = count(items, 'failed')
   if (failed) {
-    return { tier: 'failed', headline: `❌ ${task}还有 ${failed} 项检查未通过`, nextStep: '让 Agent 排查失败的检查，修复后输入 /done-check 重新验证。' }
+    const auto = items.filter((i) => i.shown === 'failed' && !i.check.manual)
+    const nextStep = auto.length ? `让 Agent 排查失败的检查，修复后输入 /done-check run ${auto.map((i) => '#' + i.n).join(' ')} 重验失败项。`
+      : `按说明重新验证人工项，通过后输入 /done-check ok ${items.find((i) => i.shown === 'failed')!.n}。`
+    return { tier: 'failed', headline: `❌ ${task}还有 ${failed} 项检查未通过`, nextStep }
   }
 
   const cannot = count(items, 'cannot_run')
@@ -176,7 +178,7 @@ export function verdictOf(view: View, notRun: NotRunReasons = new Map()): Verdic
     const manualOnly = pendingManual(items)
     const moved = items.some((i) => !i.check.manual && (i.shown === 'stale' || i.shown === 'unstable'))
     const nextStep = auto
-      ? moved ? '输入 /done-check 重新检查（变化的文件见 /done-check 详情）' : '输入 /done-check 开始检查'
+      ? moved ? '要重验有变化的自动项，请输入 /done-check（变化的文件见 /done-check 详情）' : '输入 /done-check 开始检查'
       : running && !manualOnly.length ? '等待检查结束' : manualNext(manualOnly)
     const headline = stale
       ? `🔄 代码已更新，${stale + unstable} 项需要重新检查`
@@ -270,8 +272,11 @@ export function renderSummary(view: View, opts: SummaryOptions = {}): string {
     const valid = count(items, 'passed')
     if (valid) out.push(`另有 ${valid} 项结果仍然有效。`)
   } else {
-    const numbered = pendingManual(items).length > 1
-    for (const item of items) out.push(...summaryLines(item, numbered && pendingManual(items).includes(item)))
+    const pending = new Set(pendingManual(items))
+    for (const item of items) {
+      out.push(...summaryLines(item, pending.size > 1 && pending.has(item)))
+      if (item.status.lastAttemptCancelled) out.push('   最近一次检查已取消。此处保留上一次完成的结果（如有）。')
+    }
   }
 
   out.push('')
@@ -301,6 +306,8 @@ export function renderPreview(view: View, opts: SummaryOptions = {}): string {
     for (const i of auto) {
       out.push(`  ${i.n}. ${i.check.name}${mark(i)}`, `     $ ${i.check.run}`)
       if (i.check.cwd !== '.') out.push(`     在目录 ${i.check.cwd} 下执行`)
+      if (i.check.timeout !== DEFAULT_TIMEOUT_SEC) out.push(`     超时：${i.check.timeout} 秒`)
+      if (i.check.watch.length) out.push(`     关注文件：${i.check.watch.join('、')}`)
     }
   }
   if (manual.length) {
@@ -308,6 +315,7 @@ export function renderPreview(view: View, opts: SummaryOptions = {}): string {
     for (const i of manual) {
       out.push(`  ${i.n}. ${i.check.name}${mark(i)}`)
       if (i.check.how) out.push(`     验证方式：${i.check.how}`)
+      if (i.check.watch.length) out.push(`     关注文件：${i.check.watch.join('、')}`)
     }
   }
   if (reconfirm && rep.removed.length) {
@@ -316,6 +324,7 @@ export function renderPreview(view: View, opts: SummaryOptions = {}): string {
   }
   if (reconfirm && rep.taskChanged) out.push('任务描述有改动。')
   out.push('')
+  if (items.some((i) => !i.check.watch.length)) out.push('未指定关注文件时，跟踪所有已跟踪和未被忽略的未跟踪文件，清单本身除外。')
   if (auto.length) out.push('确认后输入 /done-check 会执行这些命令，按你当前的权限设置执行。')
   out.push(`下一步：${verdict.nextStep}`)
   return trimBlank(out)
@@ -367,6 +376,7 @@ function itemDetail(view: View, item: Item, level: DetailLevel, withHeader: bool
 function itemBody(view: View, item: Item, level: DetailLevel, withHeader: boolean): string[] {
   const out: string[] = []
   if (withHeader) out.push(`${item.n}. ${itemHeadline(item)}`)
+  if (item.status.lastAttemptCancelled) out.push('   最近一次检查已取消。')
   const text = STATE_TEXT[item.shown]
   if (text && (item.shown !== 'passed' || withHeader)) out.push(`   ${text}`)
   if (item.shown === 'cannot_run') out.push(`   没能运行：${item.notRunReason}`, '   这不是检查失败，也不表示功能测过了。')
@@ -379,6 +389,7 @@ function itemBody(view: View, item: Item, level: DetailLevel, withHeader: boolea
     return out
   }
   if ('corrupt' in rec) return [...out, `   记录无法读取：${rec.corrupt}`]
+  if (item.notRun) out.push('   以下记录来自上一次实际完成的检查。')
 
   if (rec.kind === 'manual') {
     out.push('', '你的结论', `   ${rec.outcome === 'passed' ? '通过' : '未通过'}，${hhmm(rec.startedAt)}`)
@@ -409,14 +420,15 @@ function itemBody(view: View, item: Item, level: DetailLevel, withHeader: boolea
 }
 
 function codeLine(item: Item): string {
+  if (item.status.state === 'unknown' || item.status.state === 'running') return '当前文件状态尚未核实'
   const c = item.status.changes
-  if (item.shown === 'stale' && c) {
+  if (item.status.state === 'stale' && c) {
     const parts = [
       c.modified.length ? `修改 ${files(c.modified)}` : '', c.added.length ? `新增 ${files(c.added)}` : '', c.removed.length ? `删除 ${files(c.removed)}` : '',
     ].filter(Boolean)
     return `已更新：${parts.join('；')}`
   }
-  if (item.shown === 'unstable') return '检查期间代码发生了变化'
+  if (item.status.state === 'unstable') return '检查期间文件或定义发生了变化'
   return '与检查时一致'
 }
 
@@ -460,17 +472,17 @@ export type Resolved = { readonly ok: true; readonly item: Item } | { readonly o
 
 /** A number (position in the checklist) or an internal id. */
 export function resolveItem(items: readonly Item[], token: string): Resolved {
-  const byNumber = /^\d+$/.test(token) ? items[Number(token) - 1] : undefined
-  const item = byNumber ?? items.find((i) => i.check.id === token)
+  const item = items[checkIndex(items.map((i) => i.check), token)]
   return item ? { ok: true, item } : { ok: false, message: `清单里没有第 ${token} 项（共 ${items.length} 项）` }
 }
 
 /** Plain-text report of a run, for the user's `重新检查` and legacy `run`: nothing to add to the summary, so only what the run itself changed. */
-export function runNote(run: RunSummary): string[] {
+export function runNote(run: RunSummary, language: 'zh' | 'en' = 'zh'): string[] {
   const out: string[] = []
-  if (run.cancelled.length) out.push(`已取消 ${run.cancelled.length} 项检查。`)
+  const cancelled = run.cancelled.length + run.skipped.filter((s) => s.kind === 'cancelled').length
+  if (cancelled) out.push(language === 'en' ? `Cancelled: ${cancelled} check(s).` : `已取消 ${cancelled} 项检查。`)
   const blocked = run.skipped.filter((s) => s.kind === 'blocked' || s.kind === 'busy')
-  for (const s of blocked) out.push(`跳过一项：${s.reason}`)
+  for (const s of blocked) out.push(language === 'en' ? `Skipped ${s.checkId}: ${s.reason}` : `跳过 ${s.checkId}：${s.reason}`)
   return out
 }
 

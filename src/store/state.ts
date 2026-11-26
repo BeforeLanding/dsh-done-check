@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import { join } from 'node:path'
 import { sha256 } from '../core/hash.ts'
 import { validRun, validState } from './validate.ts'
-import type { ActiveRun, ChecklistConfirmation, NotExecutedAttempt, CompletedRun, CorruptRecord, LogRef, RunRecord } from '../core/status.ts'
+import type { ActiveRun, AutoRun, CancelledRun, ChecklistConfirmation, NotExecutedAttempt, CompletedRun, CorruptRecord, LogRef, RunRecord } from '../core/status.ts'
 
 /** Bytes of stdout/stderr kept inline in a run record. */
 export const TAIL_BYTES = 8 * 1024
@@ -30,6 +30,7 @@ export interface ProjectState {
 }
 
 export type LoadResult = { readonly ok: true; readonly state: ProjectState } | { readonly ok: false; readonly reason: string }
+type Update<T> = { state: ProjectState; value: T }
 
 export function emptyState(root: string): ProjectState {
   return { version: 1, root, confirmation: null, latest: {}, cancelled: {}, history: {}, active: {} }
@@ -88,19 +89,45 @@ export class StateStore {
   }
 
   /** Read-modify-write under the project lock. A corrupt state is never overwritten. */
-  async update<T>(root: string, fn: (state: ProjectState) => { state: ProjectState; value: T }): Promise<T> {
+  async update<T>(root: string, fn: (state: ProjectState) => Update<T> | Promise<Update<T>>): Promise<T> {
     const dir = await this.dirFor(root)
     const prev = this.queues.get(dir) ?? Promise.resolve()
     const next = prev.catch(() => {}).then(() => this.withLock(dir, async () => {
       const loaded = await this.load(root)
       if (!loaded.ok) throw new Error(`证据状态无法读取，拒绝写入：${loaded.reason}`)
-      const { state, value } = fn(loaded.state)
+      const { state, value } = await fn(loaded.state)
+      if (state === loaded.state) return value
       await this.save(dir, state)
       await this.prune(dir, loaded.state, state)
       return value
     }))
     this.queues.set(dir, next)
-    return next
+    try {
+      return await next
+    } finally {
+      if (this.queues.get(dir) === next) this.queues.delete(dir)
+    }
+  }
+
+  /** Publish evidence only while this attempt still owns the check, including its files. */
+  async completeClaim<T extends AutoRun | CancelledRun>(root: string, record: T, logContent?: string): Promise<T | null> {
+    return this.update<T | null>(root, async (state) => {
+      if (!Object.hasOwn(state.active, record.checkId) || state.active[record.checkId]?.runId !== record.runId) return { state, value: null }
+      const saved = logContent === undefined ? record : { ...record, log: await this.writeLog(root, record.runId, logContent) }
+      await this.writeRun(root, saved)
+      return { state: recordRun(state, saved), value: saved }
+    })
+  }
+
+  async releaseClaim(root: string, checkId: string, runId: string, attempt?: NotExecutedAttempt): Promise<boolean> {
+    return this.update(root, (state) => {
+      if (!Object.hasOwn(state.active, checkId) || state.active[checkId]?.runId !== runId) return { state, value: false }
+      const { [checkId]: _finished, ...active } = state.active
+      const next = { ...state, active }
+      if (!attempt) return { state: next, value: true }
+      const { [checkId]: _previous, ...cancelled } = state.cancelled
+      return { state: { ...next, cancelled, notExecuted: { ...state.notExecuted, [checkId]: attempt } }, value: true }
+    })
   }
 
   async writeRun(root: string, record: RunRecord): Promise<void> {
@@ -150,8 +177,10 @@ export class StateStore {
   private async prune(dir: string, before: ProjectState, after: ProjectState): Promise<void> {
     const kept = new Set(Object.values(after.history).flat())
     for (const id of Object.values(after.latest)) kept.add(id)
-    const dropped = Object.values(before.history).flat().filter((id) => !kept.has(id))
-    for (const id of dropped) {
+    // A completed run may have outlived the history window during a series of cancellations.
+    const previouslyKept = new Set([...Object.values(before.history).flat(), ...Object.values(before.latest)])
+    for (const id of previouslyKept) {
+      if (kept.has(id)) continue
       await rm(join(dir, 'runs', `${id}.json`), { force: true })
       await rm(join(dir, 'logs', `${id}.log`), { force: true })
     }
@@ -187,13 +216,14 @@ export class StateStore {
 /** Record a finished run in the index: completed runs become `latest`; cancelled ones are only attempts. */
 export function recordRun(state: ProjectState, record: RunRecord): ProjectState {
   const id = record.checkId
-  const history = [...(state.history[id] ?? []), record.runId].slice(-HISTORY_PER_CHECK)
+  const kept = Object.hasOwn(state.history, id) ? state.history[id]! : []
+  const history = [...kept, record.runId].slice(-HISTORY_PER_CHECK)
   const { [id]: _done, ...active } = state.active
+  const { [id]: _attempt, ...notExecuted } = state.notExecuted ?? {}
   if (record.kind === 'cancelled') {
-    return { ...state, active, history: { ...state.history, [id]: history }, cancelled: { ...state.cancelled, [id]: record.runId } }
+    return { ...state, active, notExecuted, history: { ...state.history, [id]: history }, cancelled: { ...state.cancelled, [id]: record.runId } }
   }
   const { [id]: _cleared, ...cancelled } = state.cancelled
-  const { [id]: _attempt, ...notExecuted } = state.notExecuted ?? {}
   return { ...state, active, cancelled, notExecuted, history: { ...state.history, [id]: history }, latest: { ...state.latest, [id]: record.runId } }
 }
 

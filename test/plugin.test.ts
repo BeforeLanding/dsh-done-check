@@ -89,6 +89,67 @@ async function command(agent: unknown, input: string) {
 }
 
 describe('plugin on the real DSH runtimes', () => {
+  it('runs only selected automatic checks, validates the whole selection and reads history without execution', async () => {
+    const repo = makeRepo({ 'a.txt': 'a' })
+    const agent = agentFor(repo.root)
+    const yaml = `version: 1
+task: Selection
+checks:
+  - {id: constructor, name: First, run: 'node -e "process.exit(0)"'}
+  - {id: "1", name: Second, run: 'node -e "process.exit(2)"'}
+  - {id: review, name: Review, manual: true}
+`
+    repo.write('done-check.yaml', yaml)
+    await command(agent, 'lang en')
+    const preview = await command(agent, '')
+    assert.match(preview.text, /First/)
+    assert.match(preview.text, /tracked and non-ignored/)
+    await command(agent, 'confirm')
+    for (const input of ['run #1 review', 'run #1 missing']) {
+      assert.equal((await command(agent, input)).kind, 'error')
+    }
+    assert.equal(shellCalls.length, 0)
+    const run = await command(agent, 'run 1')
+    assert.match(run.text, /failed checks with \/done-check run #2/)
+    assert.deepEqual(shellCalls.map((c) => c.command), ['node -e "process.exit(2)"'])
+    await command(agent, '重新检查 #1 constructor')
+    assert.deepEqual(shellCalls.map((c) => c.command), ['node -e "process.exit(2)"', 'node -e "process.exit(0)"'])
+    const history = await command(agent, '历史 #1')
+    assert.match(history.text, /First \(constructor\)/)
+    assert.match(history.text, /Automatic · Passed/)
+    assert.match((await command(agent, 'history #2')).text, /Automatic · Failed/)
+    assert.equal((await command(agent, 'history')).kind, 'error')
+    assert.equal(shellCalls.length, 2)
+  })
+
+  it('binds confirmation to the displayed order and previews custom scope and timeout in both languages', async () => {
+    const repo = makeRepo({ 'a.txt': 'tracked' })
+    const agent = agentFor(repo.root)
+    const heading = 'version: 1\ntask: Ordered checks\nchecks:\n'
+    const a = '  - {id: first, name: First, run: test, timeout: 12, watch: ["a.txt"]}\n'
+    const b = '  - {id: second, name: Second, manual: true}\n'
+    repo.write('done-check.yaml', heading + a + b)
+    assert.match((await command(agent, '')).text, /超时：12 秒\n +关注文件：a.txt/)
+    await command(agent, 'lang en')
+    repo.write('done-check.yaml', heading + b + a)
+    const preview = await command(agent, 'confirm')
+    assert.match(preview.text, /Review this version/)
+    assert.match(preview.text, /2\. First/)
+    assert.match(preview.text, /Timeout: 12 s\n +Watched files: a.txt/)
+    assert.equal((await callTool('done_check_status', {}, agent)).value.structure, 'unconfirmed')
+    await command(agent, 'confirm')
+    assert.equal((await callTool('done_check_status', {}, agent)).value.structure, 'confirmed')
+    assert.equal(shellCalls.length, 0)
+  })
+
+  it('displays help and changes language even before opening a git project', async () => {
+    const agent = { session: {} }
+    assert.match((await command(agent, '帮助')).text, /历史/)
+    assert.match((await command(agent, 'lang en')).text, /English/)
+    assert.match((await command(agent, 'help')).text, /history/)
+    assert.match((await command(agent, 'constructor')).text, /Unknown subcommand/)
+    assert.equal(shellCalls.length, 0)
+  })
   it('does not let another session preview on behalf of the confirming user', async () => {
     const repo = makeRepo({ 'src/a.ts': 'a\n' })
     repo.write('done-check.yaml', CHECKLIST)

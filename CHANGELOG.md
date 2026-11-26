@@ -2,6 +2,14 @@
 
 ## 0.2.1 — Unreleased
 
+- Add localized titles, descriptions and the project icon to the installable bundle and the installed plugin entry.
+- Re-run a selection with `/done-check run #2 #4` and inspect a check's last 20 recorded attempts with `/done-check history 2`. Failed automatic checks suggest a command for just those rows.
+- Display watch scopes and custom timeouts before confirmation. Reordering a numbered draft between preview and confirmation requires a new preview. Help and language selection work before opening a Git project.
+- Detect npm, pnpm, Yarn and Bun lockfiles and additional declared validation scripts during initialization.
+- Skip workspace enumeration for a first preview and restrict common watch patterns at Git enumeration time. Recognize file/directory replacements and preserve literal filenames in change reports.
+- Keep a refused retry visible alongside earlier evidence. A late result from a superseded run cannot replace the newer run. An unreadable evidence index reports an unknown verdict.
+- DSH `0.2.2-rc.5` changed its shell dispatch API. The package limits its DSH range to the earlier interface and reports an unexecuted check when sideloaded on this host.
+
 - Validate state and run records before using them as evidence. Missing fields, inconsistent outcomes, wrong check/type associations and mismatched fingerprints become unreadable/unknown; corrupt state is never overwritten. Optional fields from older valid records remain supported.
 - Bind previews to the viewing session so another session cannot authorize confirmation.
 - Apply whole-checklist confirmation guards in the service layer: added/deleted checks, task changes and definition edits block both user commands and agent runs until re-confirmed.

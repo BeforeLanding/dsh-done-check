@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Done Check",
+    "description": "Run acceptance checks, inspect their output, and see which results need rechecking after a code change."
+  }
+}

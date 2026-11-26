@@ -8,7 +8,7 @@
 
 The v0.2.1 changes are available from source; the npm release is pending. Package CI installs against official DSH runtimes `0.1.5-rc.3` and `0.2.1-rc.5` (including real process execution through a test-only shell tool). It does not exercise the desktop UI or a model provider. The RC5 version is explicitly included in package peer ranges because npm excludes later prerelease tuples from a broad comparator.
 
-Requires DSH `>=0.1.5-rc.1 <0.3.0`, Node.js `>=22.19`, and git. Open a DSH session in a git project; the checklist belongs at its git root.
+The source package declares DSH `>=0.1.5-rc.1 <0.2.2 || 0.2.1-rc.5` and Node.js `>=22.19`. DSH `0.2.2-rc.5` uses a different shell-dispatch interface. Open a DSH session in a git project and place the checklist at its root.
 
 ```bash
 dsh plugin --profile web add dsh-done-check
@@ -31,7 +31,9 @@ In a DSH chat opened in your git project:
 /done-check init
 ```
 
-`init` detects existing `test`, `typecheck` and `lint` scripts in `package.json` and adds a manual review item. Without suitable scripts, it creates a manual-only checklist. The draft uses no inferred feature claims: edit its task, names and manual instructions before confirmation. It never runs commands, confirms checks or replaces an existing file. Package scripts are baseline checks, not proof of feature acceptance.
+`init` picks up to one existing script from each group in order of preference: `test` / `test:ci` / `test:unit`, `typecheck` / `type-check` / `check:types`, and `lint:check` / `lint`. It also adds a manual review item. Give that item concrete steps and expected results before confirmation.
+
+The draft uses the declared `packageManager` first, then a lockfile for npm, pnpm, Yarn or Bun. With no declaration or lockfile it defaults to npm. Conflicting lockfiles without a declaration, or an unsupported declaration, produce a manual-only draft with a note. Initialization preserves any existing checklist and runs no checks.
 
 Output defaults to Chinese. `/done-check lang en|zh` changes only the current session (until it ends); an administrator can set the plugin's `language` option to `en` or `zh` for the default. English output covers preview, status, results, details and help. Task names, manual instructions, test output and raw diagnostic messages keep their original text.
 
@@ -72,7 +74,9 @@ Send each command as a separate chat message:
 2. `/done-check confirm` confirms the exact list from that preview. If it changed, preview again.
 3. `/done-check` runs confirmed automatic checks that have not run or whose results are stale, then shows the verdict.
 
-For a failure, read `/done-check details [n]`, fix the underlying problem and check again. An unchanged failed result is not automatically re-run by the bare command; `/done-check run` forces all confirmed automatic checks to run again.
+For a failure in row 2, inspect `/done-check details 2`, fix the problem, and enter `/done-check run #2`. To select multiple automatic checks, use e.g. `/done-check run #2 export-tests`. The whole selection is validated before execution. A literal numeric ID takes precedence in `run`, so `#2` always selects the second row. Omit the selection to run every confirmed automatic check.
+
+`/done-check history 2` lists up to 20 saved runs and manual decisions in reverse recording order. It flags cancellations, unstable results and earlier checklist definitions. For the verdict against today's files, use `/done-check status`. A refused command has no execution record. Its reason appears in status and details.
 
 For a manual item, follow `how` and record `/done-check ok [n]` or `/done-check no [n] [note]`. Omit `n` only when exactly one manual item is waiting. `n` is the item's position in the checklist; its internal ID also works.
 
@@ -95,7 +99,8 @@ When the current fingerprint differs from the recorded one, the result needs a r
 - `/done-check details [n]` (`详情`) — command, exit code, time, output tail and changed files.
 - `/done-check all` (`全部`) — all items, including passing ones.
 - `/done-check tech [n]` (`技术详情`) — executor and sandbox, full fingerprint, definition hash and log path.
-- `/done-check run` (`重新检查`) — force-run all confirmed automatic checks.
+- `/done-check run [number or ID ...]` (`重新检查`) — force-run the selected automatic checks, or all of them if omitted.
+- `/done-check history <number or ID>` (`历史`) — read the selected check's recorded history without running a check.
 - `/done-check help` (`帮助`) — command help.
 
 `show`, `pass` and `fail` remain compatibility aliases for one more version in v0.2.0.

@@ -19,13 +19,13 @@ Keep a task's agreed checks in `done-check.yaml`. The plugin runs them through D
 
 ## Install
 
-Requires **DSH `>=0.1.5-rc.1 <0.3.0`**, **Node.js `>=22.19`**, and a **git project**.
+Requires **Node.js `>=22.19`** and a **git project**. Tested DSH runtimes include `0.1.5-rc.3` and `0.2.1-rc.5`. DSH `0.2.2-rc.5` changed how plugins dispatch shell tools and is outside the supported range.
 
 ```bash
 dsh plugin --profile web add dsh-done-check
 ```
 
-**The new initialization and English-output commands are in the v0.2.1 source. Until that npm release is published, use [source installation](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#install) to try them.**
+**The npm release is 0.2.0.** To try initialization, English output, numbered re-runs and history, build and install the v0.2.1 checkout. [Source installation](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#install)
 
 For another CLI-managed profile, replace `web` with its name. Follow your host's reload or restart prompt. [Install from source](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#install).
 
@@ -76,7 +76,7 @@ Or [write the YAML yourself](https://github.com/BeforeLanding/dsh-done-check/blo
 
 The first command shows the checklist and commands without running them. `confirm` records your acceptance of that exact preview. The next `/done-check` runs the automatic checks.
 
-**3. Act on the result.** Read a failed test's report, ask the agent to fix the problem, then run `/done-check` again. For a manual item, follow its instructions and record `/done-check ok [n]` or `/done-check no [n] [note]`. Omit `n` when only one manual item is waiting.
+**3. Act on the result.** If check 2 fails, read `/done-check details 2`, fix the issue, then enter `/done-check run #2`. Use `/done-check history 2` to see the failed run and the result of the retry. For a manual item, follow its instructions and record `/done-check ok [n]` or `/done-check no [n] [note]`. Omit `n` when only one manual item is waiting.
 
 Output defaults to Chinese. Use `/done-check lang en` or `/done-check lang zh` for the current session. Commands accept both languages, including `confirm` / `确认` and `details` / `详情`. Test reports, task names and your instructions are preserved as written.
 
@@ -112,7 +112,8 @@ Without `watch`, the fingerprint covers tracked and non-ignored untracked files,
 
 - `/done-check status` — read the current status without running checks.
 - `/done-check details [n]` — inspect commands, output and changed files.
-- `/done-check run` — force a re-run of all confirmed automatic checks, including unchanged failed ones.
+- `/done-check run #2 #4` — re-run just those automatic checks. Omit the selection to run all confirmed automatic checks.
+- `/done-check history 2` — read up to 20 recorded attempts for check 2, newest first.
 - [All commands and agent tools](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#command-reference) · [Checklist format](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#write-a-checklist) · [中文指南](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.zh-CN.md)
 
 Checklist confirmation does not bypass DSH command permissions. Checks use your registered shell tool; local executors provide no isolation. This guards against casual changes to checks and verdicts, not an agent with unrestricted shell access. [Trust model](https://github.com/BeforeLanding/dsh-done-check/blob/main/docs/USAGE.md#trust-and-limits).

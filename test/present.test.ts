@@ -70,11 +70,14 @@ describe('scenario A: preview before confirming', () => {
       '自动检查（确认后执行以下命令）',
       '  1. 导出内容与所选数据一致',
       '     $ node test/export.test.mjs',
+      '     关注文件：src/**、test/**',
       '  2. 含逗号和换行的数据能正确导出',
       '     $ node test/escape.test.mjs',
+      '     关注文件：src/**、test/**',
       '需要你亲自确认',
       '  3. 中文文件名可以正常下载',
       '     验证方式：在浏览器里导出一个名为“报表”的文件，确认文件名没有乱码',
+      '     关注文件：src/**',
       '',
       '确认后输入 /done-check 会执行这些命令，按你当前的权限设置执行。',
       '下一步：确认无误后输入 /done-check 确认',
@@ -128,7 +131,7 @@ describe('scenario C: code changed after a pass', () => {
       '上次通过的结果对应修改前的代码。',
       '2 项可以自动重验，1 项需要你手动复核。',
       '',
-      '下一步：输入 /done-check 重新检查（变化的文件见 /done-check 详情）',
+      '下一步：要重验有变化的自动项，请输入 /done-check（变化的文件见 /done-check 详情）',
     ].join('\n'))
     assertPlain(text)
   })
@@ -150,7 +153,7 @@ describe('scenario D: a check found a problem', () => {
       '   怎么验证：在浏览器里导出一个名为“报表”的文件，确认文件名没有乱码',
       '   需要你重新确认（代码改过）',
       '',
-      '下一步：让 Agent 排查失败的检查，修复后输入 /done-check 重新验证。',
+      '下一步：让 Agent 排查失败的检查，修复后输入 /done-check run #1 重验失败项。',
       '详情：/done-check 详情',
     ].join('\n'))
     assertPlain(text)
@@ -186,7 +189,7 @@ describe('scenario D: a check found a problem', () => {
       '   stdout（末尾）',
       '      ok',
       '',
-      '下一步：让 Agent 排查失败的检查，修复后输入 /done-check 重新验证。',
+      '下一步：让 Agent 排查失败的检查，修复后输入 /done-check run #1 重验失败项。',
       '技术详情（执行器、指纹、日志）：/done-check 技术详情',
     ].join(String.fromCharCode(10)))
   })
@@ -203,6 +206,23 @@ describe('scenario D: a check found a problem', () => {
 })
 
 describe('scenario E: a check could not run', () => {
+  it('surfaces a refused retry even when the last completed result is still valid', async () => {
+    const repo = await confirmedAndPassed()
+    const denied = async () => { throw new NotExecutedError('policy: no', 'denied') }
+    await runChecks(repo.env, denied, { ids: ['export-tests'], signal: signal() })
+    const v = await view(repo.env)
+    const item = itemsOf(v)[0]!
+    assert.equal(item.status.state, 'passed')
+    assert.equal(item.shown, 'cannot_run')
+    assert.equal(verdictOf(v).tier, 'cannot_run')
+    assert.match(renderDetails(v, [item], 'run'), /上一次实际完成/)
+    repo.write('src/export.mjs', 'changed after the denied retry')
+    const changed = await view(repo.env)
+    assert.match(renderDetails(changed, [itemsOf(changed)[0]!], 'run'), /已更新：修改 src\/export.mjs/)
+    repo.write('src/export.mjs', 'a\n')
+    await runChecks(repo.env, fakeExec(), { ids: ['export-tests'], signal: signal() })
+    assert.equal(verdictOf(await view(repo.env)).tier, 'passed')
+  })
   it('is not worded like a failure and not like a pass', async () => {
     const repo = await confirmedAndPassed()
     repo.write('src/export.mjs', 'changed\n')

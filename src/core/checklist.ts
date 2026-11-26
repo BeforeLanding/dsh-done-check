@@ -27,6 +27,17 @@ export interface Checklist {
   readonly checks: readonly CheckDefinition[]
 }
 
+/** Resolve a displayed number or stable ID. "#2" always means the second row. */
+export function checkIndex(checks: readonly CheckDefinition[], token: string, preferId = false): number {
+  const id = checks.findIndex((c) => c.id === token)
+  if (preferId && id >= 0) return id
+  if (/^#?\d+$/.test(token)) {
+    const index = Number(token.replace(/^#/, '')) - 1
+    if (index >= 0 && index < checks.length) return index
+  }
+  return id
+}
+
 export type ParseResult =
   | { readonly ok: true; readonly checklist: Checklist }
   | { readonly ok: false; readonly errors: readonly string[] }

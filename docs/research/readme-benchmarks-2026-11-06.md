@@ -154,3 +154,11 @@ GIF 实际采用 **16 秒**预览，从同一真实会话提炼关键结果，�
 - **快速上手。** 新增 [examples/csv-export](../../examples/csv-export/README.md)，用户可用纯 Node.js 命令复制到独立临时 git 项目，不安装示例依赖。故意保留的 CSV 转义缺陷会真实失败，应用修复后通过，再用真实内容改动观察证据过期；人工项要求在目标表格应用中实际检查中文与多行备注，不能被演示脚本自动代为确认。
 
 示例刻意建立独立 git 根目录：本插件从会话对应的 git 根读取清单，直接在主仓库运行子目录命令会误用主项目。示例脚本拒绝在主仓库执行修复、导出或制造过期，导出的 CSV 被临时项目 `.gitignore` 排除，避免生成演示文件本身让证据失效。
+
+## 2026-11-25 复核与功能改动
+
+这次选用可接入 DSH Discover 的 Awesome DSH 社区目录，按目录快照中 13,136 条记录的 `stars` 数值降序查看。该字段统计整个 GitHub 仓库获得的星标，包含母项目的用户。全目录前五依次为 Archify、dsh-our-free-model、Mole、Hindsight 和 OpenViking。下列样本与验收插件的具体使用场景最接近。[目录数据](https://awesome-dsh-plugin.com/catalog.json?v=438d3906) · [DSH 索引说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md)
+
+- **Mole** 在执行清理前给出预览，并能查看历史。本插件在确认前展示自定义超时和文件范围，新增 `/done-check 历史 2`，让用户能回看一次失败及修复后的重验。[Mole 的 DSH 集成](https://awesome-dsh-plugin.com/p/tw93/Mole--plugins-mole/)
+- **LoopX** 在工作流与自动化分类按星标居首，按任务保存和读取验收证据。本插件的失败提示给出精确到检查项的重跑命令，并在并发会话中只接受仍持有该项执行权的运行结果。[LoopX 的 DSH 集成](https://awesome-dsh-plugin.com/p/loopx-project/loopx--packages-dsh-loopx-plugin/)
+- **Archify** 列出对应版本的 DSH 验证记录和 npm 产物。本插件从生成的 npm 包验证安装、工具调用和权限拒绝，并在安装说明列出实际测试的 DSH 版本。[Archify 的 DSH 集成](https://awesome-dsh-plugin.com/p/tt-a1i/archify--integrations-deepseek-harness/)
